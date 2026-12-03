@@ -385,19 +385,23 @@ function FilterSwitch({ value, onChange, countFor, t }) {
 /* ------------------------------------------------------------------ */
 /* One project card in the horizontal gallery                          */
 /* ------------------------------------------------------------------ */
-function ProjectCard({ project, total, t, index, isTablet, isShort }) {
+const CARD_SHADOW = '0 30px 60px rgba(0,0,0,0.25), 0 0 0 0px rgba(215,196,158,0)';
+const CARD_GLOW = '0 30px 70px rgba(0,0,0,0.35), 0 0 0 4px rgba(215,196,158,0.12)';
+
+function ProjectCard({ project, total, t, index, isTablet, isShort, onHover, customCursor }) {
   const open = () => project.link && window.open(project.link, '_blank', 'noopener,noreferrer');
   return (
     <motion.article
-      data-card
-      initial={{ opacity: 0, y: 40, borderColor: t.line }}
-      animate={{ opacity: 1, y: 0, borderColor: t.line }}
-      variants={{ hover: { y: -10, borderColor: t.accent, transition: { duration: 0.35, ease: EASE } } }}
+      initial={{ opacity: 0, y: 40, borderColor: t.line, boxShadow: CARD_SHADOW }}
+      animate={{ opacity: 1, y: 0, borderColor: t.line, boxShadow: CARD_SHADOW }}
+      variants={{ hover: { y: -10, borderColor: t.accent, boxShadow: CARD_GLOW, transition: { duration: 0.35, ease: EASE } } }}
       transition={{ duration: 0.7, delay: Math.min(index, 4) * 0.07, ease: EASE }}
       whileHover="hover"
+      onHoverStart={() => onHover?.({ link: !!project.link })}
+      onHoverEnd={() => onHover?.(null)}
       onClick={open}
       style={{
-        cursor: project.link ? 'pointer' : 'default',
+        cursor: customCursor ? 'none' : project.link ? 'pointer' : 'default',
         flex: '0 0 auto',
         // width follows the screen height too, so cards keep their shape on short laptops
         width: isTablet ? 'clamp(260px, min(42vw, 58vh), 380px)' : 'clamp(270px, min(30vw, 62vh), 460px)',
@@ -408,7 +412,6 @@ function ProjectCard({ project, total, t, index, isTablet, isShort }) {
         backgroundColor: t.panel,
         borderWidth: 1,
         borderStyle: 'solid',
-        boxShadow: '0 30px 60px rgba(0,0,0,0.25)',
         display: 'flex',
         flexDirection: 'column',
       }}
@@ -432,6 +435,8 @@ function ProjectCard({ project, total, t, index, isTablet, isShort }) {
             }}
           />
         </div>
+        {/* soft shade at the bottom of the image */}
+        <div aria-hidden="true" style={{ position: 'absolute', inset: 0, pointerEvents: 'none', background: 'linear-gradient(180deg, rgba(0,0,0,0) 55%, rgba(0,0,0,0.28) 100%)' }} />
         <span
           className="mono"
           style={{
@@ -559,9 +564,15 @@ export default function Projects() {
   const ref = useRef(null);
   const pinRef = useRef(null);
   const trackRef = useRef(null);
-  const barRef = useRef(null);
+  const ticksRef = useRef(null);
   const countRef = useRef(null);
   const stRef = useRef(null);
+  const bubbleRef = useRef(null);
+  const [hovered, setHovered] = useState(null); // { link } while a card is hovered
+  // the round "View site" cursor only makes sense with a real mouse
+  const [customCursor] = useState(
+    () => typeof window !== 'undefined' && !!window.matchMedia?.('(hover: hover) and (pointer: fine)').matches && !prefersReducedMotion()
+  );
   const isMobile = useIsMobile();
   const isTablet = useIsTablet();
   const isShort = useIsShort();
@@ -577,6 +588,7 @@ export default function Projects() {
     if (start != null && window.scrollY > start) {
       window.scrollTo({ top: start, behavior: 'instant' });
     }
+    setHovered(null);
     setFilter(key);
   };
 
@@ -588,6 +600,19 @@ export default function Projects() {
     });
   }, []);
 
+  // Cursor bubble follows the mouse with a little lag
+  useEffect(() => {
+    if (isMobile || !customCursor || !bubbleRef.current) return undefined;
+    const xTo = gsap.quickTo(bubbleRef.current, 'x', { duration: 0.35, ease: 'power3' });
+    const yTo = gsap.quickTo(bubbleRef.current, 'y', { duration: 0.35, ease: 'power3' });
+    const move = (e) => {
+      xTo(e.clientX - 42);
+      yTo(e.clientY - 42);
+    };
+    window.addEventListener('mousemove', move);
+    return () => window.removeEventListener('mousemove', move);
+  }, [isMobile, customCursor]);
+
   // Lock the section and turn vertical scrolling into sideways movement
   useLayoutEffect(() => {
     if (isMobile) return undefined;
@@ -595,17 +620,34 @@ export default function Projects() {
     const total = visible.length;
     const distance = () => Math.max(0, track.scrollWidth - track.clientWidth);
 
-    // Image parallax: each image drifts a little against the scroll direction,
-    // more the further its card is from the centre of the screen.
+    // Per-frame touches, based on how far each card is from the centre of the screen:
+    // - image parallax: the image drifts a little against the scroll direction
+    // - focus: cards towards the edges get slightly smaller and dimmer (--away, used in CSS)
     const reduce = prefersReducedMotion();
     const parallax = () => {
       if (reduce) return;
       const vw = window.innerWidth;
       track.querySelectorAll('[data-card]').forEach((card) => {
         const r = card.getBoundingClientRect();
-        const d = Math.max(-1, Math.min(1, (r.left + r.width / 2 - vw / 2) / vw));
+        const off = r.left + r.width / 2 - vw / 2;
+        const d = Math.max(-1, Math.min(1, off / vw));
+        const away = Math.min(1, Math.abs(off) / (vw / 2));
+        card.style.setProperty('--away', away.toFixed(3));
         const img = card.querySelector('[data-parallax]');
         if (img) img.style.transform = `translate3d(${(d * -28).toFixed(1)}px,0,0)`;
+      });
+    };
+
+    // Lean while scrolling: the track skews with scroll speed and settles when you stop
+    const skewTo = gsap.quickSetter(track, 'skewX', 'deg');
+    const lean = { skew: 0 };
+
+    // Progress ticks: one per project, filled up to the current one
+    const paintTicks = (i) => {
+      const ticks = ticksRef.current?.children || [];
+      Array.from(ticks).forEach((el, j) => {
+        el.style.backgroundColor = j < i ? t.accent : t.line;
+        el.style.height = j === i - 1 ? '4px' : '2px';
       });
     };
 
@@ -624,10 +666,17 @@ export default function Projects() {
           invalidateOnRefresh: true,
           refreshPriority: 1,
           onUpdate: (self) => {
-            if (barRef.current) barRef.current.style.transform = `scaleX(${self.progress})`;
+            const i = Math.min(total, 1 + Math.round(self.progress * (total - 1)));
+            paintTicks(i);
             if (countRef.current) {
-              const i = Math.min(total, 1 + Math.round(self.progress * (total - 1)));
               countRef.current.textContent = `${String(i).padStart(2, '0')} / ${String(total).padStart(2, '0')}`;
+            }
+            if (!reduce) {
+              const s = gsap.utils.clamp(-8, 8, self.getVelocity() / -300);
+              if (Math.abs(s) > Math.abs(lean.skew)) {
+                lean.skew = s;
+                gsap.to(lean, { skew: 0, duration: 0.8, ease: 'power3', overwrite: true, onUpdate: () => skewTo(lean.skew) });
+              }
             }
           },
         },
@@ -637,6 +686,7 @@ export default function Projects() {
     ScrollTrigger.sort();
     ScrollTrigger.refresh();
     parallax();
+    paintTicks(1);
 
     // re-measure once images and fonts have loaded
     const refresh = () => ScrollTrigger.refresh();
@@ -645,10 +695,11 @@ export default function Projects() {
     return () => {
       clearTimeout(late);
       window.removeEventListener('load', refresh);
+      gsap.killTweensOf(lean);
       ctx.revert();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isMobile, filter]);
+  }, [isMobile, filter, isDark]);
 
   // Mobile: App Store-style expanding case-study cards
   if (isMobile) {
@@ -657,6 +708,46 @@ export default function Projects() {
 
   return (
     <div style={{ backgroundColor: t.bg }}>
+      {/* Focus effect: off-centre cards shrink and dim a little; the hovered one is always in focus */}
+      <style>{`
+        .pj-card {
+          opacity: calc(1 - var(--away, 0) * 0.45);
+          transform: scale(calc(1 - var(--away, 0) * 0.06));
+          transition: opacity 0.45s, transform 0.45s cubic-bezier(.2,.8,.2,1);
+        }
+        .pj-card:hover { opacity: 1; transform: none; }
+        @media (prefers-reduced-motion: reduce) { .pj-card { opacity: 1; transform: none; } }
+      `}</style>
+
+      {/* Round cursor label: "View site" on live projects, "Private" on client work */}
+      {customCursor && (
+        <div ref={bubbleRef} aria-hidden="true" style={{ position: 'fixed', left: 0, top: 0, zIndex: 50, pointerEvents: 'none' }}>
+          <motion.div
+            initial={false}
+            animate={{ scale: hovered ? 1 : 0.3, opacity: hovered ? 1 : 0 }}
+            transition={{ duration: 0.2, ease: EASE }}
+            className="mono"
+            style={{
+              width: 84,
+              height: 84,
+              borderRadius: '50%',
+              display: 'grid',
+              placeItems: 'center',
+              textAlign: 'center',
+              fontSize: '0.62rem',
+              fontWeight: 600,
+              letterSpacing: '0.12em',
+              lineHeight: 1.3,
+              backgroundColor: t.accent,
+              color: t.accentText,
+              boxShadow: '0 10px 30px rgba(0,0,0,0.3)',
+            }}
+          >
+            {hovered?.link ? <span>VIEW<br />SITE</span> : <span>PRIVATE</span>}
+          </motion.div>
+        </div>
+      )}
+
       <section
         id="projects"
         ref={(el) => {
@@ -708,7 +799,18 @@ export default function Projects() {
             }}
           >
             {visible.map((p, i) => (
-              <ProjectCard key={p.id} project={p} total={visible.length} t={t} index={i} isTablet={isTablet} isShort={isShort} />
+              <div key={p.id} data-card className="pj-card" style={{ flex: '0 0 auto', height: '100%', display: 'flex', alignItems: 'center' }}>
+                <ProjectCard
+                  project={p}
+                  total={visible.length}
+                  t={t}
+                  index={i}
+                  isTablet={isTablet}
+                  isShort={isShort}
+                  onHover={setHovered}
+                  customCursor={customCursor}
+                />
+              </div>
             ))}
             {/* end spacer so the last card can reach the right margin */}
             <div aria-hidden="true" style={{ flex: '0 0 1px' }} />
@@ -720,8 +822,10 @@ export default function Projects() {
           <span ref={countRef} className="mono" style={{ fontSize: '0.7rem', letterSpacing: '0.12em', color: t.text, minWidth: 56 }}>
             01 / {String(visible.length).padStart(2, '0')}
           </span>
-          <div style={{ flex: 1, height: 2, backgroundColor: t.line, borderRadius: 2, overflow: 'hidden' }}>
-            <div ref={barRef} style={{ height: '100%', backgroundColor: t.accent, transform: 'scaleX(0)', transformOrigin: 'left' }} />
+          <div ref={ticksRef} style={{ flex: 1, display: 'flex', alignItems: 'center', gap: 6 }}>
+            {visible.map((p) => (
+              <span key={p.id} style={{ flex: 1, height: 2, borderRadius: 2, backgroundColor: t.line, transition: 'background-color 0.3s, height 0.3s' }} />
+            ))}
           </div>
           <span className="mono" style={{ fontSize: '0.62rem', letterSpacing: '0.14em', color: t.muted }}>
             SCROLL →
