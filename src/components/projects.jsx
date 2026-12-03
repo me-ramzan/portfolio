@@ -151,7 +151,7 @@ const projectData = [
     title: 'Pulse - Fitness App',
     stack: ['React Native', 'Expo', 'TypeScript', 'Supabase'],
     description: 'Designed and developed a cross-platform fitness app that combines workout tracking, guided training plans, step counting and nutrition logging in a single codebase for iOS and Android.',
-    tag: 'Mobile App · iOS & Android',
+    tag: 'MOBILE / iOS & Android',
     image: pulse,
     bgColor: '#0E1116',
   },
@@ -178,8 +178,11 @@ const FILTERS = [
   { key: 'AI', label: 'AI' },
   { key: 'RPA', label: 'RPA' },
   { key: 'FRONTEND', label: 'Web' },
+  { key: 'MOBILE', label: 'Mobile' },
 ];
-const categoryOf = (p) => p.tag.split('/')[0].trim();
+const categoryOf = (p) => p.tag.split('/')[0].trim().toUpperCase();
+const prefersReducedMotion = () =>
+  typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
 const isMetric = (w) => /^\d/.test(w);
 
 function getTheme(isDark) {
@@ -383,13 +386,18 @@ function FilterSwitch({ value, onChange, countFor, t }) {
 /* One project card in the horizontal gallery                          */
 /* ------------------------------------------------------------------ */
 function ProjectCard({ project, total, t, index, isTablet, isShort }) {
+  const open = () => project.link && window.open(project.link, '_blank', 'noopener,noreferrer');
   return (
     <motion.article
-      initial={{ opacity: 0, y: 40 }}
-      animate={{ opacity: 1, y: 0 }}
+      data-card
+      initial={{ opacity: 0, y: 40, borderColor: t.line }}
+      animate={{ opacity: 1, y: 0, borderColor: t.line }}
+      variants={{ hover: { y: -10, borderColor: t.accent, transition: { duration: 0.35, ease: EASE } } }}
       transition={{ duration: 0.7, delay: Math.min(index, 4) * 0.07, ease: EASE }}
       whileHover="hover"
+      onClick={open}
       style={{
+        cursor: project.link ? 'pointer' : 'default',
         flex: '0 0 auto',
         // width follows the screen height too, so cards keep their shape on short laptops
         width: isTablet ? 'clamp(260px, min(42vw, 58vh), 380px)' : 'clamp(270px, min(30vw, 62vh), 460px)',
@@ -398,7 +406,8 @@ function ProjectCard({ project, total, t, index, isTablet, isShort }) {
         borderRadius: 24,
         overflow: 'hidden',
         backgroundColor: t.panel,
-        border: `1px solid ${t.line}`,
+        borderWidth: 1,
+        borderStyle: 'solid',
         boxShadow: '0 30px 60px rgba(0,0,0,0.25)',
         display: 'flex',
         flexDirection: 'column',
@@ -406,19 +415,23 @@ function ProjectCard({ project, total, t, index, isTablet, isShort }) {
     >
       {/* Image */}
       <div style={{ position: 'relative', flex: '0 0 46%', overflow: 'hidden', backgroundColor: project.bgColor || '#000' }}>
-        <motion.img
-          src={project.image}
-          alt={project.title}
-          variants={{ hover: { scale: 1.06 } }}
-          transition={{ duration: 0.8, ease: EASE }}
-          style={{
-            width: '100%',
-            height: '100%',
-            objectFit: project.fill ? 'cover' : 'contain',
-            padding: project.fill ? 0 : (project.imgPadding || '1.75rem'),
-            display: 'block',
-          }}
-        />
+        {/* parallax wrapper: moved sideways by the scroll tween, slightly wider than the card */}
+        <div data-parallax style={{ position: 'absolute', top: 0, bottom: 0, left: '-6%', right: '-6%', willChange: 'transform' }}>
+          <motion.img
+            src={project.image}
+            alt={project.title}
+            variants={{ hover: { scale: 1.06 } }}
+            transition={{ duration: 0.8, ease: EASE }}
+            style={{
+              width: '100%',
+              height: '100%',
+              objectFit: project.fill ? 'cover' : 'contain',
+              padding: project.fill ? 0 : (project.imgPadding || '1.75rem'),
+              boxSizing: 'border-box',
+              display: 'block',
+            }}
+          />
+        </div>
         <span
           className="mono"
           style={{
@@ -435,7 +448,7 @@ function ProjectCard({ project, total, t, index, isTablet, isShort }) {
             WebkitBackdropFilter: 'blur(8px)',
           }}
         >
-          {project.number} / {String(total).padStart(2, '0')}
+          {String(index + 1).padStart(2, '0')} / {String(total).padStart(2, '0')}
         </span>
         {project.link && (
           <span
@@ -498,6 +511,11 @@ function ProjectCard({ project, total, t, index, isTablet, isShort }) {
                 {s}
               </span>
             ))}
+            {project.stack.length > 3 && (
+              <span className="mono" title={project.stack.slice(3).join(', ')} style={{ fontSize: '0.58rem', padding: '4px 9px', borderRadius: 999, color: t.accent, whiteSpace: 'nowrap' }}>
+                +{project.stack.length - 3}
+              </span>
+            )}
           </div>
           {project.link ? (
             <motion.a
@@ -505,6 +523,8 @@ function ProjectCard({ project, total, t, index, isTablet, isShort }) {
               target="_blank"
               rel="noopener noreferrer"
               aria-label={`Visit ${project.title}`}
+              onClick={(e) => e.stopPropagation()}
+              variants={{ hover: { rotate: 45 } }}
               whileHover={{ scale: 1.08 }}
               whileTap={{ scale: 0.94 }}
               style={{
@@ -575,16 +595,32 @@ export default function Projects() {
     const total = visible.length;
     const distance = () => Math.max(0, track.scrollWidth - track.clientWidth);
 
+    // Image parallax: each image drifts a little against the scroll direction,
+    // more the further its card is from the centre of the screen.
+    const reduce = prefersReducedMotion();
+    const parallax = () => {
+      if (reduce) return;
+      const vw = window.innerWidth;
+      track.querySelectorAll('[data-card]').forEach((card) => {
+        const r = card.getBoundingClientRect();
+        const d = Math.max(-1, Math.min(1, (r.left + r.width / 2 - vw / 2) / vw));
+        const img = card.querySelector('[data-parallax]');
+        if (img) img.style.transform = `translate3d(${(d * -28).toFixed(1)}px,0,0)`;
+      });
+    };
+
     const ctx = gsap.context(() => {
       const tween = gsap.to(track, {
         x: () => -distance(),
         ease: 'none',
+        onUpdate: parallax,
         scrollTrigger: {
           trigger: pinRef.current,
           start: 'top top',
           end: () => `+=${distance()}`,
           pin: true,
-          scrub: 0.6,
+          scrub: 1,
+          anticipatePin: 1,
           invalidateOnRefresh: true,
           refreshPriority: 1,
           onUpdate: (self) => {
@@ -600,6 +636,7 @@ export default function Projects() {
     }, pinRef);
     ScrollTrigger.sort();
     ScrollTrigger.refresh();
+    parallax();
 
     // re-measure once images and fonts have loaded
     const refresh = () => ScrollTrigger.refresh();
@@ -671,7 +708,7 @@ export default function Projects() {
             }}
           >
             {visible.map((p, i) => (
-              <ProjectCard key={p.number} project={p} total={projects.length} t={t} index={i} isTablet={isTablet} isShort={isShort} />
+              <ProjectCard key={p.id} project={p} total={visible.length} t={t} index={i} isTablet={isTablet} isShort={isShort} />
             ))}
             {/* end spacer so the last card can reach the right margin */}
             <div aria-hidden="true" style={{ flex: '0 0 1px' }} />
