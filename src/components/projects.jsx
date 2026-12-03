@@ -388,7 +388,7 @@ function FilterSwitch({ value, onChange, countFor, t }) {
 const CARD_SHADOW = '0 30px 60px rgba(0,0,0,0.25), 0 0 0 0px rgba(215,196,158,0)';
 const CARD_GLOW = '0 30px 70px rgba(0,0,0,0.35), 0 0 0 4px rgba(215,196,158,0.12)';
 
-function ProjectCard({ project, total, t, index, isTablet, isShort, onHover, customCursor }) {
+function ProjectCard({ project, total, t, index, isTablet, isShort }) {
   const open = () => project.link && window.open(project.link, '_blank', 'noopener,noreferrer');
   return (
     <motion.article
@@ -397,11 +397,9 @@ function ProjectCard({ project, total, t, index, isTablet, isShort, onHover, cus
       variants={{ hover: { y: -10, borderColor: t.accent, boxShadow: CARD_GLOW, transition: { duration: 0.35, ease: EASE } } }}
       transition={{ duration: 0.7, delay: Math.min(index, 4) * 0.07, ease: EASE }}
       whileHover="hover"
-      onHoverStart={() => onHover?.({ link: !!project.link })}
-      onHoverEnd={() => onHover?.(null)}
       onClick={open}
       style={{
-        cursor: customCursor ? 'none' : project.link ? 'pointer' : 'default',
+        cursor: project.link ? 'pointer' : 'default',
         flex: '0 0 auto',
         // width follows the screen height too, so cards keep their shape on short laptops
         width: isTablet ? 'clamp(260px, min(42vw, 58vh), 380px)' : 'clamp(270px, min(30vw, 62vh), 460px)',
@@ -419,7 +417,7 @@ function ProjectCard({ project, total, t, index, isTablet, isShort, onHover, cus
       {/* Image */}
       <div style={{ position: 'relative', flex: '0 0 46%', overflow: 'hidden', backgroundColor: project.bgColor || '#000' }}>
         {/* parallax wrapper: moved sideways by the scroll tween, slightly wider than the card */}
-        <div data-parallax style={{ position: 'absolute', top: 0, bottom: 0, left: '-6%', right: '-6%', willChange: 'transform' }}>
+        <div data-parallax style={{ position: 'absolute', inset: 0, willChange: 'transform' }}>
           <motion.img
             src={project.image}
             alt={project.title}
@@ -567,12 +565,6 @@ export default function Projects() {
   const ticksRef = useRef(null);
   const countRef = useRef(null);
   const stRef = useRef(null);
-  const bubbleRef = useRef(null);
-  const [hovered, setHovered] = useState(null); // { link } while a card is hovered
-  // the round "View site" cursor only makes sense with a real mouse
-  const [customCursor] = useState(
-    () => typeof window !== 'undefined' && !!window.matchMedia?.('(hover: hover) and (pointer: fine)').matches && !prefersReducedMotion()
-  );
   const isMobile = useIsMobile();
   const isTablet = useIsTablet();
   const isShort = useIsShort();
@@ -588,7 +580,6 @@ export default function Projects() {
     if (start != null && window.scrollY > start) {
       window.scrollTo({ top: start, behavior: 'instant' });
     }
-    setHovered(null);
     setFilter(key);
   };
 
@@ -599,19 +590,6 @@ export default function Projects() {
       img.src = p.image;
     });
   }, []);
-
-  // Cursor bubble follows the mouse with a little lag
-  useEffect(() => {
-    if (isMobile || !customCursor || !bubbleRef.current) return undefined;
-    const xTo = gsap.quickTo(bubbleRef.current, 'x', { duration: 0.35, ease: 'power3' });
-    const yTo = gsap.quickTo(bubbleRef.current, 'y', { duration: 0.35, ease: 'power3' });
-    const move = (e) => {
-      xTo(e.clientX - 42);
-      yTo(e.clientY - 42);
-    };
-    window.addEventListener('mousemove', move);
-    return () => window.removeEventListener('mousemove', move);
-  }, [isMobile, customCursor]);
 
   // Lock the section and turn vertical scrolling into sideways movement
   useLayoutEffect(() => {
@@ -634,7 +612,7 @@ export default function Projects() {
         const away = Math.min(1, Math.abs(off) / (vw / 2));
         card.style.setProperty('--away', away.toFixed(3));
         const img = card.querySelector('[data-parallax]');
-        if (img) img.style.transform = `translate3d(${(d * -28).toFixed(1)}px,0,0)`;
+        if (img) img.style.transform = `translate3d(${(d * -12).toFixed(1)}px,0,0)`;
       });
     };
 
@@ -719,35 +697,6 @@ export default function Projects() {
         @media (prefers-reduced-motion: reduce) { .pj-card { opacity: 1; transform: none; } }
       `}</style>
 
-      {/* Round cursor label: "View site" on live projects, "Private" on client work */}
-      {customCursor && (
-        <div ref={bubbleRef} aria-hidden="true" style={{ position: 'fixed', left: 0, top: 0, zIndex: 50, pointerEvents: 'none' }}>
-          <motion.div
-            initial={false}
-            animate={{ scale: hovered ? 1 : 0.3, opacity: hovered ? 1 : 0 }}
-            transition={{ duration: 0.2, ease: EASE }}
-            className="mono"
-            style={{
-              width: 84,
-              height: 84,
-              borderRadius: '50%',
-              display: 'grid',
-              placeItems: 'center',
-              textAlign: 'center',
-              fontSize: '0.62rem',
-              fontWeight: 600,
-              letterSpacing: '0.12em',
-              lineHeight: 1.3,
-              backgroundColor: t.accent,
-              color: t.accentText,
-              boxShadow: '0 10px 30px rgba(0,0,0,0.3)',
-            }}
-          >
-            {hovered?.link ? <span>VIEW<br />SITE</span> : <span>PRIVATE</span>}
-          </motion.div>
-        </div>
-      )}
-
       <section
         id="projects"
         ref={(el) => {
@@ -807,8 +756,6 @@ export default function Projects() {
                   index={i}
                   isTablet={isTablet}
                   isShort={isShort}
-                  onHover={setHovered}
-                  customCursor={customCursor}
                 />
               </div>
             ))}
